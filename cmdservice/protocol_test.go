@@ -5,7 +5,57 @@ import (
 	"io"
 	"net"
 	"testing"
+	"time"
 )
+
+func TestClientServerRoundTrip(t *testing.T) {
+	previousServer := server
+	previousClient := client
+	defer func() {
+		server = previousServer
+		client = previousClient
+	}()
+
+	testServer := &cmdServer{handler: defaultServerHandler()}
+	testServer.handler.Add(2, "echo", func(params []byte) []byte {
+		return append([]byte("reply:"), params...)
+	})
+	server = testServer
+
+	serverConn, clientConn := net.Pipe()
+	ac := &accept{
+		done:  make(chan struct{}),
+		conn:  serverConn,
+		chcmd: make(chan byte),
+		chr:   make(chan []byte),
+		chw:   make(chan []byte),
+		chend: make(chan struct{}),
+	}
+	runDone := make(chan struct{})
+	go func() {
+		ac.run()
+		close(runDone)
+	}()
+	client = &cmdClient{
+		conn:    clientConn,
+		isOpen:  true,
+		handler: clientHandler{"echo": 2},
+	}
+
+	got, err := Send("echo", []byte("hello"))
+	if err != nil {
+		t.Fatalf("Send failed: %v", err)
+	}
+	if string(got) != "reply:hello" {
+		t.Fatalf("response = %q, want %q", got, "reply:hello")
+	}
+	Close()
+	select {
+	case <-runDone:
+	case <-time.After(time.Second):
+		t.Fatal("server did not stop after client close")
+	}
+}
 
 func TestClientReceivesResponseLargerThanUint16(t *testing.T) {
 	clientConn, serverConn := net.Pipe()
@@ -65,7 +115,8 @@ func TestServerSendsResponseLargerThanUint16(t *testing.T) {
 	for i := range payload {
 		payload[i] = byte((i * 7) % 251)
 	}
-	ac := &accept{conn: serverConn, chw: make(chan []byte)}
+	done := make(chan struct{})
+	ac := &accept{done: done, conn: serverConn, chw: make(chan []byte)}
 	sendDone := make(chan struct{})
 	go func() {
 		ac.send()
@@ -73,7 +124,6 @@ func TestServerSendsResponseLargerThanUint16(t *testing.T) {
 	}()
 	go func() {
 		ac.chw <- payload
-		ac.chw <- nil
 	}()
 
 	var header [4]byte
@@ -93,5 +143,6 @@ func TestServerSendsResponseLargerThanUint16(t *testing.T) {
 			t.Fatalf("response differs at byte %d", i)
 		}
 	}
+	close(done)
 	<-sendDone
 }

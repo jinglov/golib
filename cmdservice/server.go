@@ -102,6 +102,7 @@ func (r *cmdServer) start() (err error) {
 }
 
 type accept struct {
+	done  chan struct{}
 	conn  net.Conn      //连接
 	chcmd chan byte     //得到命令
 	chr   chan []byte   //读数据缓存
@@ -111,6 +112,7 @@ type accept struct {
 
 func newAccpet(conn net.Conn) {
 	ac := &accept{
+		done:  make(chan struct{}),
 		conn:  conn,
 		chcmd: make(chan byte),
 		chr:   make(chan []byte),
@@ -175,13 +177,11 @@ func (c *accept) receive() {
 }
 
 func (c *accept) send() {
-	defer close(c.chw)
 	for {
 		select {
+		case <-c.done:
+			return
 		case response := <-c.chw:
-			if response == nil { //写空结束
-				return
-			}
 			//info("response:", response)
 			resLen := uint64(len(response))
 			if resLen > uint64(^uint32(0)) {
@@ -193,10 +193,12 @@ func (c *accept) send() {
 			binary.BigEndian.PutUint32(header[:], uint32(resLen))
 			if cerr := writeFull(c.conn, header[:]); cerr != nil {
 				logError(cerr)
+				c.conn.Close()
 				return
 			}
 			if cerr := writeFull(c.conn, response); cerr != nil {
 				logError(cerr)
+				c.conn.Close()
 				return
 			}
 		}
@@ -204,16 +206,18 @@ func (c *accept) send() {
 }
 
 func (c *accept) handler() {
-	defer close(c.chr)
-	defer close(c.chcmd)
 	var response []byte
 	for {
 		select {
+		case <-c.done:
+			return
 		case cmd := <-c.chcmd:
 			debug(cmd)
-			info := <-c.chr
-			if info == nil { //接收到空
+			var info []byte
+			select {
+			case <-c.done:
 				return
+			case info = <-c.chr:
 			}
 			/*
 				执行命令
@@ -226,7 +230,11 @@ func (c *accept) handler() {
 			if response == nil {
 				response = make([]byte, 0)
 			}
-			c.chw <- response
+			select {
+			case <-c.done:
+				return
+			case c.chw <- response:
+			}
 		}
 	}
 }
@@ -236,13 +244,8 @@ func (c *accept) run() {
 	go c.receive()
 	go c.send()
 	go c.handler()
-	select {
-	case <-c.chend:
-		c.chw <- nil //写空关闭handle 协程
-		c.chr <- nil //读空关闭写协程
-		c.chcmd <- 0 //命令0
-		c.conn.Close()
-		info("close conn")
-		return
-	}
+	<-c.chend
+	close(c.done)
+	c.conn.Close() //关闭连接以中断可能阻塞的网络读写
+	info("close conn")
 }
