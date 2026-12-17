@@ -21,7 +21,11 @@ func NewPprofServer(net, addr string) (err error) {
 
 func cpuProfile(params []byte) []byte {
 	buf := bytes.NewBuffer(make([]byte, 0))
-	pprof.StartCPUProfile(buf)
+	if err := pprof.StartCPUProfile(buf); err != nil {
+		log.Println("start cpu pprof error:", err)
+		return []byte(err.Error())
+	}
+	defer pprof.StopCPUProfile()
 	log.Println("start cpu pprof...")
 	sec, _ := strconv.Atoi(string(params))
 	if sec <= 0 {
@@ -32,12 +36,9 @@ func cpuProfile(params []byte) []byte {
 	wg.Add(1)
 	go func(sec int) {
 		defer wg.Done()
-		tick := time.NewTicker(time.Second * time.Duration(sec))
-		<-tick.C
-		select {
-		case <-tick.C:
-			pprof.StopCPUProfile()
-		}
+		timer := time.NewTimer(time.Second * time.Duration(sec))
+		defer timer.Stop()
+		<-timer.C
 	}(sec)
 	wg.Wait()
 	log.Println("stop cpu pprof...")

@@ -57,6 +57,7 @@ var logPath, logPrefix, logFile string
 var enableConsole bool = true
 var logObj = make(map[uint8]*logger)
 var maxFileSize int64
+var configMu sync.RWMutex
 
 type logger struct {
 	level     uint8
@@ -71,20 +72,34 @@ type logger struct {
 }
 
 func SetLevel(level uint8) {
+	if level > OFF {
+		return
+	}
+	configMu.Lock()
 	logLevel = level
+	configMu.Unlock()
 }
 
 func DisableConsole() {
+	configMu.Lock()
 	enableConsole = false
+	configMu.Unlock()
 }
 
 func EnableConsole() {
+	configMu.Lock()
 	enableConsole = true
+	configMu.Unlock()
 }
 
 func SetLogFile(path, prefix string, maxSize int64, unit int64) {
+	configMu.Lock()
+	defer configMu.Unlock()
 	logPrefix = prefix
-	maxFileSize = maxSize * unit
+	maxFileSize = 0
+	if maxSize > 0 && unit > 0 {
+		maxFileSize = maxSize * unit
+	}
 	if !strings.HasSuffix(path, "/") {
 		logPath = path + "/"
 	} else {
@@ -118,45 +133,66 @@ func initObj(level uint8) {
 	buf.WriteByte('.')
 	buf.WriteString(logExts[level])
 	obj.fileName = buf.String()
+	if obj.fp != nil {
+		obj.fp.Close()
+		obj.fp = nil
+		obj.log = nil
+	}
 	fSt, err := os.Stat(obj.fileName)
 	if err == nil {
 		obj.fileSize = fSt.Size()
 	}
-	obj.fp, _ = os.OpenFile(obj.fileName, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0777)
+	obj.fp, err = os.OpenFile(obj.fileName, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0666)
+	if err != nil {
+		log.Println("open log file:", err)
+		return
+	}
 	obj.log = log.New(obj.fp, "", log.Ldate|log.Ltime|log.Lshortfile)
 }
 
 func newFiles(level uint8) {
-	i := 1
 	obj := logObj[level]
+	if obj == nil {
+		return
+	}
 	obj.mu.Lock()
 	defer obj.mu.Unlock()
-	filePrefix := obj.fileName
-	for {
-		if !isExist(filePrefix + "." + strconv.Itoa(i)) {
-			obj.fp.Close()
-			os.Rename(filePrefix, filePrefix+"."+strconv.Itoa(i))
-			obj.fp, _ = os.OpenFile(filePrefix, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0777)
-			obj.log = log.New(obj.fp, "", log.Ldate|log.Ltime|log.Lshortfile)
-			obj.fileSize = 0
-			break
-		}
-		i++
-	}
+	rotateLocked(obj)
 }
 
-func mkdir(dir string) (e error) {
-	_, er := os.Stat(dir)
-	b := er == nil || os.IsExist(er)
-	if !b {
-		if err := os.MkdirAll(dir, 0777); err != nil {
-			if os.IsPermission(err) {
-				fmt.Println("permission denied:", err.Error())
-				e = err
-			}
+func rotateLocked(obj *logger) {
+	filePrefix := obj.fileName
+	index := 1
+	for isExist(filePrefix + "." + strconv.Itoa(index)) {
+		index++
+	}
+	if obj.fp != nil {
+		if err := obj.fp.Close(); err != nil {
+			log.Println("close log file:", err)
 		}
 	}
-	return
+	if err := os.Rename(filePrefix, filePrefix+"."+strconv.Itoa(index)); err != nil {
+		log.Println("rotate log file:", err)
+		obj.fp, _ = os.OpenFile(filePrefix, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0666)
+		if obj.fp != nil {
+			obj.log = log.New(obj.fp, "", log.Ldate|log.Ltime|log.Lshortfile)
+		}
+		return
+	}
+	fp, err := os.OpenFile(filePrefix, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0666)
+	if err != nil {
+		log.Println("open log file:", err)
+		obj.fp = nil
+		obj.log = nil
+		return
+	}
+	obj.fp = fp
+	obj.log = log.New(obj.fp, "", log.Ldate|log.Ltime|log.Lshortfile)
+	obj.fileSize = 0
+}
+
+func mkdir(dir string) error {
+	return os.MkdirAll(dir, 0777)
 }
 
 func isExist(path string) bool {
@@ -186,17 +222,34 @@ func catchError() {
 }
 
 func Log(level uint8, value ...interface{}) {
-	str := fmt.Sprintln(value)
-	if logObj[level] != nil {
-		defer catchError()
-		fileCheck(level)
-		logObj[level].log.Output(2, str)
-		logObj[level].fileSize += int64(len(str))
+	if level >= OFF {
+		return
+	}
+	str := fmt.Sprintln(value...)
+	configMu.RLock()
+	minLevel := logLevel
+	obj := logObj[level]
+	console := enableConsole
+	rotationSize := maxFileSize
+	configMu.RUnlock()
+	if minLevel == OFF || level < minLevel {
+		return
+	}
+	if obj != nil {
+		obj.mu.Lock()
+		if rotationSize > 0 && obj.fileSize >= rotationSize {
+			rotateLocked(obj)
+		}
+		if obj.log != nil {
+			obj.log.Output(2, str)
+			obj.fileSize += int64(len(str))
+		}
+		obj.mu.Unlock()
 	}
 	/*
 		show console
 	*/
-	if enableConsole {
+	if console {
 		_, file, line, _ := runtime.Caller(2)
 		index := strings.LastIndex(file, "/")
 		short := file[index+1:]
@@ -223,21 +276,21 @@ func fileCheck(level uint8) {
 }
 
 func Debug(value ...interface{}) {
-	Log(DEBUG, value)
+	Log(DEBUG, value...)
 }
 
 func Info(value ...interface{}) {
-	Log(INFO, value)
+	Log(INFO, value...)
 }
 
 func Warn(value ...interface{}) {
-	Log(WARN, value)
+	Log(WARN, value...)
 }
 
 func Error(value ...interface{}) {
-	Log(ERROR, value)
+	Log(ERROR, value...)
 }
 
 func Fatal(value ...interface{}) {
-	Log(FATAL, value)
+	Log(FATAL, value...)
 }

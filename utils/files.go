@@ -4,11 +4,9 @@ import (
 	"bufio"
 	"crypto/md5"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"github.com/jinglov/golib/logger"
 	"io"
-	"io/ioutil"
 	"os"
 	"os/exec"
 	"strings"
@@ -19,14 +17,16 @@ func FileExist(filename string) bool {
 	return err == nil || os.IsExist(err)
 }
 
-func MkDir(dir string) (e error) {
-	if !FileExist(dir) {
-		e = os.MkdirAll(dir, 0777)
-		if e != nil {
-			fmt.Println("create dir error:", e.Error())
+func MkDir(dir string) error {
+	if info, err := os.Stat(dir); err == nil {
+		if !info.IsDir() {
+			return fmt.Errorf("path exists and is not a directory: %s", dir)
 		}
+		return nil
+	} else if !os.IsNotExist(err) {
+		return err
 	}
-	return
+	return os.MkdirAll(dir, 0777)
 }
 
 func VerifyFileMd5Sum(file string, md5string string) bool {
@@ -57,10 +57,9 @@ func FileMd5Sum(file string) string {
 
 func ZipByExec(localFile string) error {
 	if FileExist(localFile) {
-		cmdstr := "gzip " + localFile
-		_, err := ExecCommand(cmdstr)
+		_, err := exec.Command("gzip", localFile).Output()
 		if err != nil {
-			logger.Error(cmdstr)
+			logger.Error("gzip", localFile)
 			logger.Error(err)
 			return err
 		}
@@ -71,10 +70,9 @@ func ZipByExec(localFile string) error {
 
 func UnzipByExec(gzfile string) error {
 	if FileExist(gzfile) {
-		cmdstr := "gunzip -f " + gzfile
-		_, err := ExecCommand(cmdstr)
+		_, err := exec.Command("gunzip", "-f", gzfile).Output()
 		if err != nil {
-			logger.Error(cmdstr)
+			logger.Error("gunzip -f", gzfile)
 			logger.Error(err)
 			return err
 		}
@@ -83,38 +81,10 @@ func UnzipByExec(gzfile string) error {
 	return fmt.Errorf("File not found:%s", gzfile)
 }
 
-func ExecCommand(cmdstr string) (out []byte, err error) {
+// ExecCommand executes cmdstr through the system shell. Do not pass untrusted input.
+func ExecCommand(cmdstr string) ([]byte, error) {
 	logger.Debug(cmdstr)
-	cmd := exec.Command("/bin/sh", "-c", cmdstr)
-	defer cmd.Wait()
-	var stdOut, errOut io.ReadCloser
-	stdOut, err = cmd.StdoutPipe()
-	if err != nil {
-		return
-	}
-	defer stdOut.Close()
-	errOut, err = cmd.StderrPipe()
-	if err != nil {
-		return
-	}
-	defer errOut.Close()
-	err = cmd.Start()
-	if err != nil {
-		return
-	}
-	out, err = ioutil.ReadAll(stdOut)
-	if err != nil {
-		return
-	}
-	var errb []byte
-	errb, err = ioutil.ReadAll(errOut)
-	if err != nil {
-		return
-	}
-	if errb != nil && len(errb) > 0 {
-		err = errors.New(string(errb))
-	}
-	return
+	return exec.Command("/bin/sh", "-c", cmdstr).Output()
 }
 
 func Remove(file string) (err error) {

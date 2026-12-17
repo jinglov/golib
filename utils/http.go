@@ -1,14 +1,14 @@
 package utils
 
 import (
-	"audience_api/lib/logger"
 	"bytes"
-	"crypto/tls"
 	"errors"
+	"github.com/jinglov/golib/logger"
 	"io/ioutil"
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 )
 
 func DoRequestJson(method string, url string, data []byte, header http.Header, proxy *url.URL) ([]byte, error) {
@@ -19,7 +19,10 @@ func DoRequestJson(method string, url string, data []byte, header http.Header, p
 		return nil, err
 	}
 	if header != nil {
-		req.Header = header
+		req.Header = make(http.Header, len(header))
+		for key, values := range header {
+			req.Header[key] = append([]string(nil), values...)
+		}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	return doRequest(req, proxy)
@@ -32,18 +35,16 @@ func doRequest(req *http.Request, proxy *url.URL) (b []byte, err error) {
 	*/
 	var ts *http.Transport = new(http.Transport)
 	*ts = *http.DefaultTransport.(*http.Transport)
-	if req.URL.Scheme == "https" {
-		ts.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
-	}
 	/*
 		设置代理服务器
 	*/
 	if proxy != nil {
 		ts.Proxy = http.ProxyURL(proxy)
 	}
+	defer ts.CloseIdleConnections()
 	client := &http.Client{
 		Transport: ts,
-		//Timeout:   time.Second * 15,
+		Timeout:   15 * time.Second,
 	}
 	var resp *http.Response
 	resp, err = client.Do(req)

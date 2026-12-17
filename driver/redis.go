@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"errors"
 	"github.com/garyburd/redigo/redis"
 	"sync"
 	"time"
@@ -12,6 +13,7 @@ var (
 )
 
 type RedisDriver struct {
+	mu        sync.Mutex
 	Connected bool
 	cfg       *RedisConfig
 	Pool      *redis.Pool
@@ -28,6 +30,9 @@ type RedisConfig struct {
 func RegisterRedis(name int, cfg *RedisConfig) (err error) {
 	rdsMu.Lock()
 	defer rdsMu.Unlock()
+	if cfg == nil {
+		return errors.New("redis config is nil")
+	}
 	md := new(RedisDriver)
 	md.cfg = cfg
 	md.cfg.DbName = name
@@ -40,14 +45,22 @@ func RegisterRedis(name int, cfg *RedisConfig) (err error) {
 }
 
 func GetRedis(name int) (conn redis.Conn) {
+	rdsMu.Lock()
 	md := Rds[name]
+	rdsMu.Unlock()
 	if md == nil {
 		return
 	}
+	md.mu.Lock()
 	if !md.Connected {
-		md.Connect()
+		md.connectLocked()
 	}
-	conn = md.Pool.Get()
+	pool := md.Pool
+	md.mu.Unlock()
+	if pool == nil {
+		return
+	}
+	conn = pool.Get()
 	return
 }
 
@@ -58,6 +71,18 @@ func (p *RedisDriver) Register(cfg *RedisConfig) (err error) {
 }
 
 func (p *RedisDriver) Connect() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.connectLocked()
+}
+
+func (p *RedisDriver) connectLocked() {
+	if p.cfg == nil || p.Pool != nil {
+		return
+	}
 	p.Pool = &redis.Pool{
 		MaxIdle:     100,
 		IdleTimeout: 240 * time.Second,
@@ -69,14 +94,12 @@ func (p *RedisDriver) Connect() {
 			if p.cfg.DbPwd != "" {
 				if _, err := c.Do("AUTH", p.cfg.DbPwd); err != nil {
 					c.Close()
-					panic("Redis AUTH Error" + err.Error())
 					return nil, err
 				}
 			}
 			if p.cfg.DbName > 0 {
 				if _, err := c.Do("SELECT", p.cfg.DbName); err != nil {
 					c.Close()
-					panic("Redis SEELCT Error" + err.Error())
 					return nil, err
 				}
 			}
@@ -87,4 +110,5 @@ func (p *RedisDriver) Connect() {
 			return err
 		},
 	}
+	p.Connected = true
 }

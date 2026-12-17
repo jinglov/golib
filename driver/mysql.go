@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"errors"
 	_ "github.com/go-sql-driver/mysql"
 	"github.com/go-xorm/xorm"
 	"sync"
@@ -29,6 +30,9 @@ type MysqlConfig struct {
 func RegisterMysql(name string, cfg *MysqlConfig) (err error) {
 	mysqlMu.Lock()
 	defer mysqlMu.Unlock()
+	if cfg == nil {
+		return errors.New("mysql config is nil")
+	}
 	md := new(MySqlDriver)
 	md.cfg = cfg
 	err = md.Register(cfg)
@@ -39,6 +43,8 @@ func RegisterMysql(name string, cfg *MysqlConfig) (err error) {
 	return
 }
 func GetMysql(name string) (engine *xorm.Engine) {
+	mysqlMu.Lock()
+	defer mysqlMu.Unlock()
 	md := MySqlDb[name]
 	if md == nil {
 		return
@@ -57,18 +63,24 @@ func (p *MySqlDriver) Register(cfg *MysqlConfig) (err error) {
 }
 
 func (p *MySqlDriver) Connect() (err error) {
+	if p == nil || p.cfg == nil {
+		return errors.New("mysql driver or config is nil")
+	}
 	dsn := p.cfg.DbUser + ":" + p.cfg.DbPwd + "@tcp(" + p.cfg.DbHost + ")/" + p.cfg.DbName + "?parseTime=true&charset=utf8"
 	p.Engine, err = xorm.NewEngine("mysql", dsn)
-	p.Engine.SetMaxIdleConns(p.cfg.DbMaxIdleConns)
-	p.Engine.SetMaxOpenConns(p.cfg.DbMaxIdleConns)
 	if err != nil {
-		return
+		return err
 	}
+	p.Engine.SetMaxIdleConns(p.cfg.DbMaxIdleConns)
+	p.Engine.SetMaxOpenConns(p.cfg.DbMaxOpenConns)
 	p.Connected = true
 	return
 }
 
 func (p *MySqlDriver) Close() {
-	p.Engine.Close()
+	if p.Engine != nil {
+		p.Engine.Close()
+		p.Engine = nil
+	}
 	p.Connected = false
 }
