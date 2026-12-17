@@ -10,6 +10,7 @@ type cmdHandler struct {
 
 var initMu sync.Mutex
 
+// HandlerFun 用于处理命令请求内容并返回响应内容。
 type HandlerFun func(params []byte) []byte
 type serverHandler map[uint8]*cmdHandler
 

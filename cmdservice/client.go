@@ -21,6 +21,8 @@ type cmdClient struct {
 
 var client *cmdClient
 
+// NewClient 使用 lnet 指定的网络类型连接 addr（例如 "tcp"）。
+// 调用 Send 前，应先通过 ClientHandler 注册命令名称。
 func NewClient(lnet, addr string) error {
 	var err error
 	client = &cmdClient{
@@ -38,6 +40,7 @@ func NewClient(lnet, addr string) error {
 	return nil
 }
 
+// ClientHandler 在客户端注册命令名称 name 与命令 ID 的映射。
 func ClientHandler(id uint8, name string) error {
 	if client == nil || !client.isOpen {
 		return errors.New("init client first.")
@@ -46,6 +49,7 @@ func ClientHandler(id uint8, name string) error {
 	return nil
 }
 
+// Send 使用已注册的命令名称发送 param，并返回响应内容。
 func Send(name string, param []byte) ([]byte, error) {
 	if client == nil || !client.isOpen {
 		return nil, errors.New("init client first.")
@@ -56,6 +60,7 @@ func Send(name string, param []byte) ([]byte, error) {
 	return nil, errors.New("no register cmd: " + name)
 }
 
+// Close 关闭包级客户端连接。
 func Close() {
 	if client != nil {
 		client.close()

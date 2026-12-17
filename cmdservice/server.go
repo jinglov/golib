@@ -5,11 +5,11 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"os"
 	"strconv"
 	"sync"
-	"log"
 )
 
 type cmdServer struct {
@@ -25,6 +25,7 @@ type cmdServer struct {
 
 var server *cmdServer
 
+// NewService 使用 lnet 指定的网络类型配置命令服务，并监听 addr。
 func NewService(lnet, addr string) {
 	server = &cmdServer{
 		net:     lnet,
@@ -33,6 +34,7 @@ func NewService(lnet, addr string) {
 	}
 }
 
+// ServerHandler 为已配置的服务端注册命令 ID 对应的处理函数。
 func ServerHandler(id uint8, name string, handler HandlerFun) error {
 	if server == nil {
 		return errors.New("init service first.")
@@ -41,6 +43,7 @@ func ServerHandler(id uint8, name string, handler HandlerFun) error {
 	return nil
 }
 
+// Start 启动已配置的命令服务并开始处理请求。
 func Start() error {
 	if server != nil && !server.isClose {
 		return server.start()

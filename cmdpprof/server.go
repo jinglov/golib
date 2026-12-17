@@ -10,6 +10,7 @@ import (
 	"time"
 )
 
+// NewPprofServer 启动命令服务，并提供支持的 runtime pprof 性能分析数据。
 func NewPprofServer(net, addr string) (err error) {
 	cmdservice.NewService(net, addr)
 	for _, p := range pprofHandlers {
