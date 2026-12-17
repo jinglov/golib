@@ -23,6 +23,8 @@ var client *cmdClient
 
 var clientMu sync.Mutex
 
+const maxResponseSize = 256 << 20
+
 // NewClient 使用 lnet 指定的网络类型连接 addr（例如 "tcp"）。
 // 调用 Send 前，应先通过 ClientHandler 注册命令名称。
 func NewClient(lnet, addr string) error {
@@ -136,6 +138,10 @@ func (c *cmdClient) send(cmd uint8, param []byte) ([]byte, error) {
 		}
 		//c.log.Println(resHead)
 		resLen := binary.BigEndian.Uint32(resHead)
+		if resLen > maxResponseSize {
+			c.close()
+			return nil, errors.New("response exceeds maximum allowed size")
+		}
 		if resLen > 0 {
 			info := make([]byte, int(resLen))
 			if _, err = io.ReadFull(c.conn, info); err != nil {

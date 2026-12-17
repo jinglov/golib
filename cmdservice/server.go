@@ -36,6 +36,9 @@ func NewService(lnet, addr string) {
 
 // ServerHandler 为已配置的服务端注册命令 ID 对应的处理函数。
 func ServerHandler(id uint8, name string, handler HandlerFun) error {
+	if handler == nil {
+		return errors.New("handler is nil")
+	}
 	if server == nil {
 		return errors.New("init service first.")
 	}

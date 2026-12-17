@@ -106,6 +106,34 @@ func TestClientReceivesResponseLargerThanUint16(t *testing.T) {
 	}
 }
 
+func TestClientClosesConnectionForOversizedResponse(t *testing.T) {
+	clientConn, serverConn := net.Pipe()
+	defer serverConn.Close()
+
+	serverDone := make(chan error, 1)
+	go func() {
+		header := make([]byte, 3)
+		if _, err := io.ReadFull(serverConn, header); err != nil {
+			serverDone <- err
+			return
+		}
+		var responseHeader [4]byte
+		binary.BigEndian.PutUint32(responseHeader[:], uint32(maxResponseSize+1))
+		serverDone <- writeFull(serverConn, responseHeader[:])
+	}()
+
+	c := &cmdClient{conn: clientConn, isOpen: true}
+	if _, err := c.send(1, nil); err == nil {
+		t.Fatal("expected oversized response error")
+	}
+	if c.isOpen {
+		t.Fatal("client connection remained open after oversized response")
+	}
+	if err := <-serverDone; err != nil {
+		t.Fatalf("test server failed: %v", err)
+	}
+}
+
 func TestServerSendsResponseLargerThanUint16(t *testing.T) {
 	serverConn, clientConn := net.Pipe()
 	defer serverConn.Close()

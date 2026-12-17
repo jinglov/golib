@@ -16,6 +16,10 @@ func TestNewService(t *testing.T) {
 		t.Fatalf("ServerHandler failed: %v", err)
 	}
 
+	if err := ServerHandler(3, "nil", nil); err == nil {
+		t.Fatal("ServerHandler accepted a nil handler")
+	}
+
 	handler, ok := server.handler[2]
 	if !ok {
 		t.Fatal("registered command ID not found")
