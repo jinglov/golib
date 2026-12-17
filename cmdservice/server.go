@@ -90,9 +90,12 @@ func (r *cmdServer) start() (err error) {
 		}()
 		defer r.close()
 		for {
-			if conn, err := r.lis.Accept(); err == nil {
-				go newAccpet(conn)
+			conn, err := r.lis.Accept()
+			if err != nil {
+				logError("Service accept error:", err)
+				return
 			}
+			go newAccpet(conn)
 		}
 	}()
 	return
@@ -127,7 +130,7 @@ func (c *accept) receive() {
 			读消息头
 		*/
 		header := make([]byte, 3)
-		_, err := c.conn.Read(header)
+		_, err := io.ReadFull(c.conn, header)
 		debug(header)
 		if err != nil && err == io.EOF {
 			debug("EOF")
@@ -151,11 +154,11 @@ func (c *accept) receive() {
 		/*
 			读消息实体
 		*/
-		info := make([]byte, length)
+		info := make([]byte, int(length))
 		/*
 			读消息
 		*/
-		_, err = c.conn.Read(info)
+		_, err = io.ReadFull(c.conn, info)
 		//如果结束就返回
 		if err != nil && err == io.EOF {
 			debug("EOF")
@@ -182,11 +185,16 @@ func (c *accept) send() {
 			}
 			//info("response:", response)
 			resLen := len(response)
+			if resLen > 65535 {
+				logError("Response payload exceeds 65535 bytes")
+				response = []byte("response payload exceeds 65535 bytes")
+				resLen = len(response)
+			}
 			buf.Reset()
 			buf.Grow(resLen + 1)
 			binary.Write(buf, binary.BigEndian, uint16(resLen)) //写入消息长度
 			buf.Write(response)                                 //写入消息内容
-			if _, cerr := c.conn.Write(buf.Bytes()); cerr != nil {
+			if cerr := writeFull(c.conn, buf.Bytes()); cerr != nil {
 				logError(cerr)
 			}
 		}
