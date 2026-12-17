@@ -129,15 +129,13 @@ func (c *cmdClient) send(cmd uint8, param []byte) ([]byte, error) {
 	err := writeFull(c.conn, buf.Bytes())
 	if err == nil {
 		//c.log.Println("response")
-		resHead := make([]byte, 2)
+		resHead := make([]byte, 4)
 		_, err = io.ReadFull(c.conn, resHead)
 		if err != nil {
 			return nil, err
 		}
 		//c.log.Println(resHead)
-		var resLen uint16
-		buf := bytes.NewBuffer(resHead)
-		binary.Read(buf, binary.BigEndian, &resLen)
+		resLen := binary.BigEndian.Uint32(resHead)
 		if resLen > 0 {
 			info := make([]byte, int(resLen))
 			if _, err = io.ReadFull(c.conn, info); err != nil {

@@ -176,7 +176,6 @@ func (c *accept) receive() {
 
 func (c *accept) send() {
 	defer close(c.chw)
-	buf := bytes.NewBuffer(make([]byte, 0))
 	for {
 		select {
 		case response := <-c.chw:
@@ -184,18 +183,21 @@ func (c *accept) send() {
 				return
 			}
 			//info("response:", response)
-			resLen := len(response)
-			if resLen > 65535 {
-				logError("Response payload exceeds 65535 bytes")
-				response = []byte("response payload exceeds 65535 bytes")
-				resLen = len(response)
+			resLen := uint64(len(response))
+			if resLen > uint64(^uint32(0)) {
+				logError("Response payload exceeds uint32 maximum")
+				response = []byte("response payload exceeds uint32 maximum")
+				resLen = uint64(len(response))
 			}
-			buf.Reset()
-			buf.Grow(resLen + 1)
-			binary.Write(buf, binary.BigEndian, uint16(resLen)) //写入消息长度
-			buf.Write(response)                                 //写入消息内容
-			if cerr := writeFull(c.conn, buf.Bytes()); cerr != nil {
+			var header [4]byte
+			binary.BigEndian.PutUint32(header[:], uint32(resLen))
+			if cerr := writeFull(c.conn, header[:]); cerr != nil {
 				logError(cerr)
+				return
+			}
+			if cerr := writeFull(c.conn, response); cerr != nil {
+				logError(cerr)
+				return
 			}
 		}
 	}
